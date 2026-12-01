@@ -148,6 +148,14 @@
     margin: 0 auto;
   }
 
+  /* 第四段是「一张卡」，不是一段记忆：画布小一号、底色跟着页面走 */
+  .board.map { max-width: 320px; }
+
+  .board.map canvas {
+    background: transparent;
+    box-shadow: none;
+  }
+
   canvas {
     display: block;
     width: 100%;
@@ -298,6 +306,17 @@
       <div class="prog"><i></i></div>
     </div>
     <p class="sr">Memory three, the whole of it: the two halves join. The complete code reads: HE REMEMBERS YOU.</p>
+    <div class="actions"><button class="replay" type="button" hidden>Replay</button></div>
+  </section>
+
+  <section class="memory" data-memory="4">
+    <div class="label"><span class="num">IV</span> The Map</div>
+    <p class="caption">His words go into the map.<br>That is why the map knows them.</p>
+    <div class="board map">
+      <canvas width="320" height="320" role="img" aria-label="Memory four: his code shrinks into a paper card — the map you will open at the second altar."></canvas>
+      <div class="prog"><i></i></div>
+    </div>
+    <p class="sr">Memory four, the map: his code sinks into a paper card labelled HIS CODE — EVERY CELL OF IT. It is the same card you open at the second altar.</p>
     <div class="actions"><button class="replay" type="button" hidden>Replay</button></div>
   </section>
 
@@ -808,6 +827,196 @@
     if (m.bar) m.bar.style.width = (m.p * 100).toFixed(1) + '%';
   }
 
+  /* ===== 第四段：他的字被收进地图（2026-12-01）=====
+     游戏第二圣坛翻开的那张卡（`ui.draw_map_card`）就是「白纸 + 他的码 + HIS CODE」，
+     这里把同一张卡在网页上先演一遍：整张码从满屏缩进卡里 —— 于是玩家回到游戏
+     翻开地图时认得它，也解释了「地图为什么知道他的话」（`ACT6_M1`）。 */
+  var MAP_CARD_IN = 420;            // 卡浮上来
+  var MAP_CODE_IN = 300;            // 整张码在卡上淡入
+  var MAP_HOLD = 140;               // 停一下，让人认出这是刚才那张码
+  var MAP_FLY = 820;                // 缩进卡里
+  var MAP_CAP = 520;                // 卡下那行字浮出来
+  var MAP_TOTAL = MAP_CARD_IN + MAP_CODE_IN + MAP_HOLD + MAP_FLY + MAP_CAP + 200;
+
+  var CARD_LINE = 'rgba(108, 255, 196, 0.80)';
+  var MONO_STACK = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+
+  /* 整张码的 230 格（两段的并集，去重） */
+  var ALL_CELLS = (function () {
+    var seen = {}, out = [], src = MEM_A.concat(MEM_B), i, k;
+    for (i = 0; i < src.length; i++) {
+      k = src[i][0] + ',' + src[i][1];
+      if (!seen[k]) { seen[k] = 1; out.push(src[i]); }
+    }
+    return out;
+  })();
+
+  function clamp01(v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }
+
+  function mapLayout(s) {
+    var cardW = Math.round(s * 0.8375);
+    var cardH = Math.round(s * 0.906);
+    var cx = Math.round((s - cardW) / 2);
+    var cy = Math.round((s - cardH) / 2);
+    var codeSize = Math.round(s * 0.725);
+    var codeY = cy + Math.round(s * 0.05);
+    return {
+      card: { x: cx, y: cy, w: cardW, h: cardH },
+      code: { x: cx + Math.round((cardW - codeSize) / 2), y: codeY, w: codeSize, h: codeSize },
+      capY: codeY + codeSize + Math.round(s * 0.058),
+      capSize: Math.max(7, Math.round(s * 0.030)),
+      capTrack: Math.max(1.2, s * 0.008)
+    };
+  }
+
+  function createMap(section) {
+    var m = {
+      canvas: section.querySelector('canvas'),
+      btn: section.querySelector('.replay'),
+      bar: section.querySelector('.prog i'),
+      cells: ALL_CELLS,
+      t: 0, size: 0, dpr: 1, layout: null,
+      playing: false, done: false, started: false
+    };
+    m.ctx = m.canvas.getContext('2d');
+    m.ownResize = function () { mapResize(m); };
+    m.ownPlay = function () { mapPlay(m); };
+    m.ownTick = function (dt) { mapTick(m, dt); };
+    m.btn.addEventListener('click', function () { mapPlay(m); });
+    mapResize(m);
+    return m;
+  }
+
+  function mapResize(m) {
+    var box = m.canvas.parentNode;
+    var w = Math.max(240, Math.min(320, box.clientWidth || 320));
+    m.dpr = Math.min(window.devicePixelRatio || 1, 3);
+    m.size = w;
+    m.canvas.width = Math.round(w * m.dpr);
+    m.canvas.height = Math.round(w * m.dpr);
+    m.canvas.style.width = w + 'px';
+    m.canvas.style.height = w + 'px';
+    m.layout = mapLayout(w);
+    mapDraw(m);
+  }
+
+  function mapPlay(m) {
+    m.started = true;
+    m.playing = true;
+    m.done = false;
+    m.t = 0;
+    m.btn.classList.remove('show');
+    m.btn.hidden = true;
+    if (reduced) {
+      m.t = MAP_TOTAL;
+      m.playing = false;
+      m.done = true;
+      mapDraw(m);
+      showButton(m);
+      return;
+    }
+    mapDraw(m);
+    ensureLoop();
+  }
+
+  function mapTick(m, dt) {
+    m.t += dt;
+    if (m.t >= MAP_TOTAL) {
+      m.playing = false;
+      m.t = MAP_TOTAL;
+      if (!m.done) {
+        m.done = true;
+        showButton(m);
+      }
+    }
+    mapDraw(m);
+  }
+
+  /* 把整张码画进某个方框（方框已含静区） */
+  function mapCodeInto(m, rect, alpha) {
+    var ctx = m.ctx;
+    var cell = rect.w / (N + QUIET * 2);
+    var ox = rect.x + cell * QUIET;
+    var oy = rect.y + cell * QUIET;
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = INK;
+    for (var i = 0; i < m.cells.length; i++) {
+      var c = m.cells[i];
+      ctx.fillRect(ox + c[1] * cell, oy + c[0] * cell, cell + 0.5, cell + 0.5);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /* 一行带字距的小字（canvas 没有可靠的 letter-spacing，自己排） */
+  function mapTracked(ctx, text, cx, cy, size, color, track) {
+    ctx.font = size + 'px ' + MONO_STACK;
+    ctx.textBaseline = 'middle';
+    var i, w = 0, ws = [];
+    for (i = 0; i < text.length; i++) {
+      ws[i] = ctx.measureText(text[i]).width;
+      w += ws[i] + (i ? track : 0);
+    }
+    var x = cx - w / 2;
+    ctx.fillStyle = color;
+    for (i = 0; i < text.length; i++) {
+      ctx.fillText(text[i], x, cy);
+      x += ws[i] + track;
+    }
+  }
+
+  function mapDraw(m) {
+    var ctx = m.ctx;
+    if (!ctx || !m.layout) return;
+    var s = m.size;
+    var L = m.layout;
+    var t = m.t;
+    var card = L.card;
+    var flyStart = MAP_CARD_IN + MAP_CODE_IN + MAP_HOLD;
+
+    ctx.setTransform(m.dpr, 0, 0, m.dpr, 0, 0);
+    ctx.clearRect(0, 0, s, s);          // 画布是透明的：页面背景从卡外透出来
+    ctx.globalAlpha = 1;
+
+    // 1) 卡：白纸 + 强调色细边。一开始被上面那张纸盖住，纸缩小之后才露出来
+    var kc = clamp01(t / MAP_CARD_IN);
+    var ec = 1 - Math.pow(1 - kc, 3);
+    ctx.globalAlpha = ec;
+    ctx.fillStyle = PAPER;
+    ctx.fillRect(card.x, card.y, card.w, card.h);
+    ctx.strokeStyle = CARD_LINE;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(card.x + 0.5, card.y + 0.5, card.w - 1, card.h - 1);
+    ctx.globalAlpha = 1;
+
+    // 2) 纸 + 码：整张纸（含静区）从满屏缩进卡里 —— 缩的过程中卡边一点点露出来
+    var codeA = clamp01((t - MAP_CARD_IN * 0.35) / MAP_CODE_IN);
+    var p = clamp01((t - flyStart) / MAP_FLY);
+    var e = p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;   // easeInOutCubic
+    var from = { x: 0, y: 0, w: s, h: s };
+    var rect = {
+      x: from.x + (L.code.x - from.x) * e,
+      y: from.y + (L.code.y - from.y) * e,
+      w: from.w + (L.code.w - from.w) * e,
+      h: from.h + (L.code.h - from.h) * e
+    };
+    ctx.globalAlpha = codeA;
+    ctx.fillStyle = PAPER;
+    ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
+    ctx.globalAlpha = 1;
+    if (codeA > 0) mapCodeInto(m, rect, codeA);
+
+    // 3) 卡下那行字（和游戏里那张卡同一句）
+    var ca = clamp01((t - (flyStart + MAP_FLY)) / MAP_CAP);
+    if (ca > 0) {
+      ctx.globalAlpha = ca;
+      mapTracked(ctx, 'HIS CODE \u2014 EVERY CELL OF IT',
+                 card.x + card.w / 2, L.capY, L.capSize, INK, L.capTrack);
+      ctx.globalAlpha = 1;
+    }
+
+    if (m.bar) m.bar.style.width = (clamp01(t / MAP_TOTAL) * 100).toFixed(1) + '%';
+  }
+
   /* ===== 建立两段记忆 ===== */
   var memories = [];
   var sections = document.querySelectorAll('.memory');
@@ -822,6 +1031,7 @@
     }));
   }
   if (sections.length >= 3) memories.push(createMerge(sections[2]));
+  if (sections.length >= 4) memories.push(createMap(sections[3]));
 
   /* ===== 时间推进 ===== */
   var last = 0;
