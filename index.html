@@ -832,12 +832,12 @@
      卡上方还有一行 `THE MAP`。这一段把那场「收进去」先演一遍：
      230 格**逐格**离开那张纸、加速旋进卡里，边飞边缩，各自落进卡上对应的格位 ——
      卡是一格一格被填满的，所以看得出是「被吸进去」，不是「整张缩进去」。 */
-  var MAP_CARD_IN = 300;            // 卡淡入（开头被纸盖着，纸一收才露边）
-  var MAP_HOLD = 380;               // 让它先老实待一会儿，玩家才认得出这是刚才那张码
-  var MAP_FLY = 1300;               // 单格飞行时长
+  var MAP_APPEAR = 340;             // 地图道具在右下角出现（小）
+  var MAP_HOLD = 240;               // 地图站住、码还在纸上的那一小段
+  var MAP_FLY = 1300;               // 单格飞行时长（同时地图一边吸一边长大、挪到中间）
   var MAP_STAGGER = 260;            // 最外圈比中心晚出发多少：中心先塌，边缘后落
   var MAP_CAP = 500;                // 卡下那行字浮出来
-  var MAP_TOTAL = MAP_CARD_IN + MAP_HOLD + MAP_STAGGER + MAP_FLY + MAP_CAP + 220;
+  var MAP_TOTAL = MAP_APPEAR + MAP_HOLD + MAP_STAGGER + MAP_FLY + 320 + MAP_CAP + 160;
 
   var CARD_LINE = 'rgba(108, 255, 196, 0.80)';
   /* 地图道具的配色，照抄游戏 config：羊皮纸 / 折面 / 路线墨 / 金叉 / 描边 */
@@ -865,19 +865,15 @@
     // 照游戏道具的比例：body 是 20×16（`sprites._draw_map_item` 的 px±10 / py±8）
     var w = Math.round(s * 0.700);
     var h = Math.round(w * 0.8);
-    var x = Math.round((s - w) / 2);
-    var y = Math.round((s - h) / 2) + Math.round(s * 0.035);
-    var codeSize = Math.round(w * 0.625);
+    var end = { x: Math.round((s - w) / 2), y: Math.round((s - h) / 2) + Math.round(s * 0.030), w: w, h: h };
+    var sw = Math.round(s * 0.300);
+    var sh = Math.round(sw * 0.8);
+    var start = { x: Math.round(s * 0.640), y: Math.round(s * 0.600), w: sw, h: sh };
     return {
-      parch: { x: x, y: y, w: w, h: h },
-      code: {
-        x: x + Math.round((w - codeSize) / 2),
-        y: y + Math.round(h * 0.10),
-        w: codeSize, h: codeSize
-      },
-      titleY: y - Math.round(s * 0.050),
+      start: start,
+      end: end,
+      titleY: end.y - Math.round(s * 0.050),
       titleSize: Math.max(8, Math.round(s * 0.030)),
-      capY: y + h - Math.round(h * 0.075),
       capSize: Math.max(6.5, Math.round(s * 0.023)),
       capTrack: Math.max(1.1, s * 0.0065)
     };
@@ -1025,16 +1021,34 @@
     if (!ctx || !m.layout) return;
     var s = m.size;
     var L = m.layout;
-    var card = L.parch;
     var t = m.t;
-    var flyStart = MAP_CARD_IN + MAP_HOLD;
+    var flyStart = MAP_APPEAR + MAP_HOLD;
     var flight = MAP_FLY - MAP_STAGGER;
     var lockT = flyStart + MAP_STAGGER + MAP_FLY;
 
     ctx.setTransform(m.dpr, 0, 0, m.dpr, 0, 0);
     ctx.clearRect(0, 0, s, s);
 
-    // 1) 纸：满屏这一张。格子飞走之后，**空纸也跟着被拖进去**（最后一拍）
+    // ---- 地图此刻的矩形：先在右下角出现（小），再一边吸一边长大、挪到中间 ----
+    var appear = smooth01((t - MAP_APPEAR) / 260);
+    var grow = smooth01((t - flyStart) / MAP_FLY);
+    var bx = L.start.x + (L.end.x - L.start.x) * grow;
+    var by = L.start.y + (L.end.y - L.start.y) * grow;
+    var bw = L.start.w + (L.end.w - L.start.w) * grow;
+    var bh = L.start.h + (L.end.h - L.start.h) * grow;
+    var pop = 0.72 + 0.28 * appear;                 // 出现时从小弹到原大
+    var card = {
+      x: bx + bw * (1 - pop) / 2, y: by + bh * (1 - pop) / 2,
+      w: bw * pop, h: bh * pop
+    };
+    var codeW = card.w * 0.625;
+    var code = {
+      x: card.x + (card.w - codeW) / 2,
+      y: card.y + card.h * 0.10,
+      w: codeW, h: codeW
+    };
+
+    // 1) 纸：满屏这一张。格子全落位后，空纸也被一起拖进地图
     var pk = clamp01((t - lockT) / 320);
     var pkE = pk * pk;
     var pw = s + (card.w - s) * pkE;
@@ -1047,90 +1061,94 @@
       ctx.globalAlpha = 1;
     }
 
-    // 2) 地图道具（那块折过的羊皮纸）：从画面下沿升上来接这批字
-    var rise = 1 - Math.pow(1 - clamp01((t - flyStart) / 520), 3);
-    var cardY = card.y + (s - card.y) * (1 - rise);
-    var baseA = clamp01(t / MAP_CARD_IN);
-    ctx.globalAlpha = baseA;
-    // 折痕 / 路线 / 金叉：字落下时淡下去，但**留 28%** —— 不然最后只剩一张白纸，
-    // 认不出这是游戏里那张地图（作者：「网页里没有看到游戏里面的地图道具」）
-    mapItem(ctx, card.x, cardY, card.w, card.h,
-            1 - 0.72 * smooth01((t - flyStart - 120) / 620));
-    ctx.globalAlpha = 1;
-
-    // 3) 逐格吸入：中心先走、边缘后走；边飞边缩，落进卡上自己的格位
+    // 2) 逐格吸入：离地图最近的（右下角那一片）先被拖走，边飞边缩
     var bigCell = s / (N + QUIET * 2);
-    var smallCell = L.code.w / (N + QUIET * 2);
+    var smallCell = code.w / (N + QUIET * 2);
     var bigX = (s - N * bigCell) / 2;
     var bigY = bigX;
-    var i, c, dx, dy, dist, e, x0, y0, x1, y1, x, y, sz, k;
+    var i, c, dx, dy, dist, e, x0, y0, x1, y1, k;
 
     var pos = m.pos || (m.pos = m.cells.map(function () { return { x: 0, y: 0, s: 0, e: 0 }; }));
+    var sx = L.start.x + L.start.w / 2;             // 地图出现的位置（吸的方向从这里算）
+    var sy = L.start.y + L.start.h / 2;
 
     for (i = 0; i < m.cells.length; i++) {
       c = m.cells[i];
-      dx = c[1] - 10;
-      dy = c[0] - 10;
-      dy = c[0] - 17;                                  // 离卡最近的是<b>下面几行</b>：它们先被拖走
-      dist = Math.min(1, Math.sqrt(dx * dx + dy * dy) / 13.5);
-      e = smooth01((t - flyStart - dist * MAP_STAGGER) / flight);
       x0 = bigX + c[1] * bigCell;
       y0 = bigY + c[0] * bigCell;
-      x1 = L.code.x + (QUIET + c[1]) * smallCell;
-      y1 = cardY - card.y + L.code.y + (QUIET + c[0]) * smallCell;
+      dx = (x0 + bigCell / 2) - sx;
+      dy = (y0 + bigCell / 2) - sy;
+      dist = Math.min(1, Math.sqrt(dx * dx + dy * dy) / (s * 0.86));
+      e = smooth01((t - flyStart - dist * MAP_STAGGER) / flight);
+      x1 = code.x + (QUIET + c[1]) * smallCell;
+      y1 = code.y + (QUIET + c[0]) * smallCell;
       pos[i].x = x0 + (x1 - x0) * e;
       pos[i].y = y0 + (y1 - y0) * e;
       pos[i].s = bigCell + (smallCell - bigCell) * e;
       pos[i].e = e;
     }
 
-    // 拖影：被拖走的那两道残影
+    // 拖影
     ctx.fillStyle = INK;
     for (i = 0; i < m.cells.length; i++) {
-      c = m.cells[i];
       e = pos[i].e;
       if (e <= 0.02 || e >= 0.995) continue;
+      c = m.cells[i];
+      x0 = bigX + c[1] * bigCell;
+      y0 = bigY + c[0] * bigCell;
       for (k = 1; k <= 2; k++) {
-        dx = c[1] - 10;
-        dy = c[0] - 17;
-        dist = Math.min(1, Math.sqrt(dx * dx + dy * dy) / 13.5);
-        var te2 = smooth01((t - flyStart - dist * MAP_STAGGER) / flight - 0.11 * k);
-        x0 = bigX + c[1] * bigCell;
-        y0 = bigY + c[0] * bigCell;
-        x1 = L.code.x + (QUIET + c[1]) * smallCell;
-        y1 = cardY - card.y + L.code.y + (QUIET + c[0]) * smallCell;
+        var te = clamp01(e - 0.11 * k);
+        te = smooth01(te);
+        x1 = code.x + (QUIET + c[1]) * smallCell;
+        y1 = code.y + (QUIET + c[0]) * smallCell;
         ctx.globalAlpha = (k === 1 ? 0.15 : 0.06) * (1 - e);
-        ctx.fillRect(x0 + (x1 - x0) * te2, y0 + (y1 - y0) * te2,
-                     bigCell + (smallCell - bigCell) * te2,
-                     bigCell + (smallCell - bigCell) * te2);
+        ctx.fillRect(x0 + (x1 - x0) * te, y0 + (y1 - y0) * te,
+                     bigCell + (smallCell - bigCell) * te,
+                     bigCell + (smallCell - bigCell) * te);
       }
     }
     ctx.globalAlpha = 1;
 
-    // 本体
+    // 3) 还老实贴在纸上的那些（先画，让地图压在它们上面 —— 道具才看得见）
     ctx.fillStyle = INK;
     for (i = 0; i < m.cells.length; i++) {
+      if (pos[i].e >= 0.02) continue;
       ctx.fillRect(pos[i].x, pos[i].y, pos[i].s + 0.5, pos[i].s + 0.5);
     }
 
-    // 4) 全部落位的那一下：卡边亮一次
+    // 4) 地图道具本身
+    ctx.globalAlpha = appear > 0 ? 1 : 0;
+    mapItem(ctx, card.x, card.y, card.w, card.h,
+            1 - 0.72 * smooth01((t - flyStart - 120) / 620));
+    ctx.globalAlpha = 1;
+
+    // 5) 一旦开始飞（或被吸住），就画到地图前面 —— 不然长大的地图会把半路的字盖住
+    ctx.fillStyle = INK;
+    for (i = 0; i < m.cells.length; i++) {
+      if (pos[i].e < 0.02) continue;
+      ctx.fillRect(pos[i].x, pos[i].y, pos[i].s + 0.5, pos[i].s + 0.5);
+    }
+
+    // 6) 全部落位那一下：地图边上亮一次
     if (t > lockT - 40 && t < lockT + 420) {
       k = clamp01((t - (lockT - 40)) / 460);
       ctx.globalAlpha = 0.85 * (1 - k);
       ctx.strokeStyle = CARD_LINE;
       ctx.lineWidth = 2;
-      ctx.strokeRect(card.x - 1.5, cardY - 1.5, card.w + 3, card.h + 3);
+      ctx.strokeRect(card.x - 1.5, card.y - 1.5, card.w + 3, card.h + 3);
       ctx.globalAlpha = 1;
     }
 
-    // 5) 卡名 + 那行字（和游戏里那张卡一致）
+    // 7) THE MAP + 那行字
     var pa = clamp01((t - (lockT - 180)) / 420);
     if (pa > 0) {
       ctx.globalAlpha = pa;
-      mapTracked(ctx, 'THE MAP', card.x + card.w / 2, cardY - (card.y - L.titleY),
-                 L.titleSize, CARD_LINE, L.capTrack, card.w);
+      mapTracked(ctx, 'THE MAP', card.x + card.w / 2,
+                 card.y - Math.round(s * 0.048), Math.max(8, Math.round(s * 0.030)),
+                 CARD_LINE, Math.max(1.1, s * 0.0065), card.w);
       mapTracked(ctx, 'HIS CODE \u2014 EVERY CELL OF IT', card.x + card.w / 2,
-                 cardY - card.y + L.capY, L.capSize, INK, L.capTrack, card.w - 16);
+                 card.y + card.h - card.h * 0.075, Math.max(6.5, Math.round(s * 0.023)),
+                 INK, Math.max(1.1, s * 0.0065), card.w - 16);
       ctx.globalAlpha = 1;
     }
 
