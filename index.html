@@ -290,9 +290,20 @@
     <div class="actions"><button class="replay" type="button" hidden>Replay</button></div>
   </section>
 
+  <section class="memory" data-memory="3">
+    <div class="label"><span class="num">III</span> The Whole of It</div>
+    <p class="caption">Put them together.<br>Neither half was a code on its own.</p>
+    <div class="board">
+      <canvas width="360" height="360" role="img" aria-label="Memory three: the two halves slide back together and become one complete code."></canvas>
+      <div class="prog"><i></i></div>
+    </div>
+    <p class="sr">Memory three, the whole of it: the two halves join. The complete code reads: HE REMEMBERS YOU.</p>
+    <div class="actions"><button class="replay" type="button" hidden>Replay</button></div>
+  </section>
+
   <footer>
     <div class="endline">Take it back to him.</div>
-    <p class="endsub">Put them together. He is waiting.</p>
+    <p class="endsub">He is waiting.</p>
     <p class="stamp">he-r.cn &middot; You were here.</p>
   </footer>
 </div>
@@ -654,6 +665,149 @@
     }
   }
 
+  /* ===== 第三段：把两半合起来（2026-12-01）=====
+     两段记忆共用同一个 21 列坐标系（第 8~12 列是重叠带），所以「合」＝
+     把左半往左挪出一点、右半往右挪出一点，再各自移回原位 —— 移到位时
+     两半的并集就是整张真码（230 格），手机可以直接扫。
+     没有交互：只要滑到就自动合，微信里也稳。 */
+  var MERGE_LEAD = 380;             // 两半先分开站一会儿
+  var MERGE_MOVE = 1150;            // 往里滑的时间
+  var MERGE_LOCK = 520;             // 合上之后重叠带闪一下
+  var MERGE_TOTAL = MERGE_LEAD + MERGE_MOVE + MERGE_LOCK + 260;
+
+  function createMerge(section) {
+    var m = {
+      canvas: section.querySelector('canvas'),
+      btn: section.querySelector('.replay'),
+      bar: section.querySelector('.prog i'),
+      cellsA: MEM_A,
+      cellsB: MEM_B,
+      t: 0, p: 0,
+      playing: false, done: false, started: false,
+      size: 0, cell: 0, ox: 0, oy: 0, dpr: 1, gap: 0,
+      ownTick: true, ownResize: true, ownPlay: true
+    };
+    m.ctx = m.canvas.getContext('2d');
+    m.ownResize = function () { mergeResize(m); };
+    m.ownPlay = function () { mergePlay(m); };
+    m.ownTick = function (dt) { mergeTick(m, dt); };
+    m.btn.addEventListener('click', function () { mergePlay(m); });
+    mergeResize(m);
+    return m;
+  }
+
+  function mergeResize(m) {
+    var box = m.canvas.parentNode;
+    var w = Math.max(220, Math.min(360, box.clientWidth || 360));
+    m.dpr = Math.min(window.devicePixelRatio || 1, 3);
+    m.size = w;
+    m.canvas.width = Math.round(w * m.dpr);
+    m.canvas.height = Math.round(w * m.dpr);
+    m.canvas.style.width = w + 'px';
+    m.canvas.style.height = w + 'px';
+    m.cell = w / (N + QUIET * 2);
+    m.ox = m.cell * QUIET;
+    m.oy = m.cell * QUIET;
+    m.gap = m.cell * 3.5;           // 分开时各自往外挪多少（不会顶出静区）
+    mergeDraw(m);
+  }
+
+  function mergePlay(m) {
+    m.started = true;
+    m.playing = true;
+    m.done = false;
+    m.t = 0;
+    m.p = 0;
+    m.btn.classList.remove('show');
+    m.btn.hidden = true;
+    if (reduced) {                  // 减少动效：直接给合成好的那张
+      m.t = MERGE_TOTAL;
+      m.p = 1;
+      m.playing = false;
+      m.done = true;
+      mergeDraw(m);
+      showButton(m);
+      return;
+    }
+    mergeDraw(m);
+    ensureLoop();
+  }
+
+  function mergeTick(m, dt) {
+    m.t += dt;
+    var x = (m.t - MERGE_LEAD) / MERGE_MOVE;
+    if (x < 0) x = 0;
+    if (x > 1) x = 1;
+    m.p = 1 - Math.pow(1 - x, 3);   // 快进慢停：像两块被推到位
+    if (m.t >= MERGE_TOTAL) {
+      m.playing = false;
+      m.t = MERGE_TOTAL;
+      m.p = 1;
+      if (!m.done) {
+        m.done = true;
+        showButton(m);
+      }
+    }
+    mergeDraw(m);
+  }
+
+  function mergeHalf(m, cells, dx) {
+    var ctx = m.ctx;
+    var cell = m.cell;
+    ctx.fillStyle = INK;
+    for (var i = 0; i < cells.length; i++) {
+      var c = cells[i];
+      // +0.5：相邻格之间不留发丝缝（否则手机上看着像网格线）
+      ctx.fillRect(m.ox + c[1] * cell + dx, m.oy + c[0] * cell, cell + 0.5, cell + 0.5);
+    }
+  }
+
+  function mergeDraw(m) {
+    var ctx = m.ctx;
+    if (!ctx) return;
+    var s = m.size;
+    var cell = m.cell;
+    var lockT = MERGE_LEAD + MERGE_MOVE;
+
+    ctx.setTransform(m.dpr, 0, 0, m.dpr, 0, 0);
+    ctx.clearRect(0, 0, s, s);
+    ctx.fillStyle = PAPER;
+    ctx.fillRect(0, 0, s, s);
+
+    // 网格线：合上之后淡出，别影响扫码
+    var gridA = !m.started ? 0 : (m.t > lockT ? Math.max(0, 1 - (m.t - lockT) / 500) : 1);
+    if (gridA > 0.01) {
+      ctx.strokeStyle = GRID;
+      ctx.globalAlpha = gridA;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (var i = 0; i <= N; i++) {
+        var q = Math.round(m.ox + i * cell) + 0.5;
+        ctx.moveTo(q, m.oy);
+        ctx.lineTo(q, m.oy + N * cell);
+        ctx.moveTo(m.ox, q);
+        ctx.lineTo(m.ox + N * cell, q);
+      }
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+
+    var off = m.gap * (1 - m.p);
+    mergeHalf(m, m.cellsA, -off);
+    mergeHalf(m, m.cellsB, off);
+
+    // 合上的那一下：重叠带亮一条，然后退掉
+    if (m.started && m.t > lockT && m.t < lockT + MERGE_LOCK) {
+      var k = (m.t - lockT) / MERGE_LOCK;
+      ctx.globalAlpha = 0.5 * (1 - k);
+      ctx.fillStyle = ACCENT;
+      ctx.fillRect(m.ox + 8 * cell, m.oy, 5 * cell, N * cell);
+      ctx.globalAlpha = 1;
+    }
+
+    if (m.bar) m.bar.style.width = (m.p * 100).toFixed(1) + '%';
+  }
+
   /* ===== 建立两段记忆 ===== */
   var memories = [];
   var sections = document.querySelectorAll('.memory');
@@ -667,6 +821,7 @@
       pauses: { 51: 300 }
     }));
   }
+  if (sections.length >= 3) memories.push(createMerge(sections[2]));
 
   /* ===== 时间推进 ===== */
   var last = 0;
@@ -692,6 +847,12 @@
       var m = memories[i];
       if (!m.playing) continue;
       any = true;
+
+      // 第三段（合拢）自带时间轴和画法，走自己的分支
+      if (m.ownTick) {
+        m.ownTick(dt);
+        continue;
+      }
 
       m.elapsed += dt;
 
@@ -742,9 +903,11 @@
     if (any) rafId = window.requestAnimationFrame(tick);
   }
 
-  /* ===== 进入视口才开始（两段不会同时播）===== */
+  /* ===== 进入视口才开始（三段不会同时播）===== */
   function playOnce(m) {
-    if (!m.started && !m.playing) play(m);
+    if (m.started || m.playing) return;
+    if (m.ownPlay) m.ownPlay();
+    else play(m);
   }
 
   if ('IntersectionObserver' in window) {
@@ -766,7 +929,10 @@
   window.addEventListener('resize', function () {
     if (resizeTimer) window.clearTimeout(resizeTimer);
     resizeTimer = window.setTimeout(function () {
-      for (var i = 0; i < memories.length; i++) resize(memories[i]);
+      for (var i = 0; i < memories.length; i++) {
+        if (memories[i].ownResize) memories[i].ownResize();
+        else resize(memories[i]);
+      }
     }, 120);
   });
 
